@@ -19,3 +19,5 @@ Now `session.Manager` owns both:
 - the route carries a limiter per signed-in User (5 requests a minute, 429 `UM-429-001`), which holds whatever the lockout setting is and also closes the gap between the lockout's check and its count under parallel requests. It is keyed by User, not by address: the service sees every request from the gateway's address, so a limit per address would be one limit shared by all Users.
 
 The shared counter cuts both ways: wrong confirmations from a Session lock that User's login, and failed logins for a username make that User's confirmations answer 429 until the lock expires or an ADMIN unlocks the User.
+
+**Addendum, 2026-12-14.** `PUT /user/change-password` and `POST /auth/passkeys/options` also compare the current password. They had no limiter and a per-address limiter respectively. All three routes now share one password-check budget per signed-in User (`middlewares.PasswordCheckLimiter`, 5 a minute in a fixed window, 429 `UM-429-001`), so spreading guesses across them does not multiply it. The other two routes still compare the hash themselves and do not go through the lockout; that is open.

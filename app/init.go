@@ -74,7 +74,7 @@ func (app Routes) StartGin() {
 
 	api.ApplyAuthAPI(publicRoute, protectedRoute, sessions, userEntity, sessionEntity, systemEntity, loginGuard, ssoEntity, resource.RdDB)
 	api.ApplyPasskeyAPI(publicRoute, protectedRoute, passkeys, resource.RdDB)
-	api.ApplyUserAPI(protectedRoute, userEntity, admin)
+	api.ApplyUserAPI(protectedRoute, userEntity, admin, resource.RdDB)
 	api.ApplySystemAPI(protectedRoute, systemEntity, catalogEntity)
 
 	r.NoRoute(middlewares.NoRoute())
