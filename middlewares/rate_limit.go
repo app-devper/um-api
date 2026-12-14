@@ -30,10 +30,25 @@ func RateLimiterPerUser(rdb *redis.Client, maxAttempts int, window time.Duration
 	}
 }
 
+// Every route that compares a signed-in User's current password shares one
+// budget, so spreading guesses across those routes does not multiply it.
+const (
+	passwordCheckAttempts = 5
+	passwordCheckWindow   = time.Minute
+)
+
+// PasswordCheckLimiter limits password checks per signed-in User across all
+// routes it is mounted on, for routes behind RequireSession.
+func PasswordCheckLimiter(rdb *redis.Client) gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		limit(ctx, rdb, "rate_limit:password_check:user:"+ctx.GetString(UserId), passwordCheckAttempts, passwordCheckWindow)
+	}
+}
+
 // limit counts the request under key and refuses it with 429 once the key has
 // had more than maxAttempts requests in the window.
 func limit(ctx *gin.Context, rdb *redis.Client, key string, maxAttempts int, window time.Duration) {
-	count, err := countInWindow(ctx.Request.Context(), rdb, key, window)
+	count, err := countInWindow(context.Background(), rdb, key, window)
 	if err != nil {
 		logrus.Errorf("rate limit %s: %v", key, err)
 		errs.Response(ctx, http.StatusServiceUnavailable, errs.New(errs.ErrInternal, "service temporarily unavailable"))
@@ -53,8 +68,9 @@ const noExpiry = -1 * time.Nanosecond
 
 // countInWindow increments key and makes sure it expires within window. The
 // TTL is set when the key is new and again whenever it has none, so a failed
-// Expire can never leave a counter that refuses its key forever. TTL rather
-// than EXPIRE NX keeps this working on Redis older than 7.
+// Expire can never leave a counter that refuses its key forever; that failure
+// is logged and the request still counts, since the next one repairs the TTL.
+// TTL rather than EXPIRE NX keeps this working on Redis older than 7.
 func countInWindow(c context.Context, rdb *redis.Client, key string, window time.Duration) (int64, error) {
 	pipe := rdb.TxPipeline()
 	incr := pipe.Incr(c, key)
@@ -64,7 +80,7 @@ func countInWindow(c context.Context, rdb *redis.Client, key string, window time
 	}
 	if ttl.Val() == noExpiry {
 		if err := rdb.Expire(c, key, window).Err(); err != nil {
-			return 0, fmt.Errorf("expire: %w", err)
+			logrus.Warnf("rate limit %s: expire: %v", key, err)
 		}
 	}
 	return incr.Val(), nil

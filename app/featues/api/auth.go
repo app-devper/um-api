@@ -47,7 +47,7 @@ func ApplyAuthAPI(
 	// The limiter bounds password guesses per signed-in User whatever the
 	// lockout setting is, and before the lockout's check-then-count can race.
 	route.POST("/verify-password",
-		middlewares.RateLimiterPerUser(rdb, 5, 1*time.Minute),
+		middlewares.PasswordCheckLimiter(rdb),
 		usecase.VerifyPassword(sessions),
 	)
 	route.POST("/logout", usecase.Logout(sessions))

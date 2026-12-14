@@ -9,7 +9,10 @@ import (
 	"um/app/core/errs"
 	"um/app/core/utils"
 	"um/app/domain/model"
+	"um/app/domain/repository"
+	"um/app/domain/session"
 	"um/app/domain/useradmin"
+	"um/db"
 	"um/middlewares"
 
 	"github.com/alicebob/miniredis/v2"
@@ -33,6 +36,9 @@ func signedInRouter(t *testing.T, users *countingUsers) *gin.Engine {
 	r := gin.New()
 	public := r.Group("/api/um/v1")
 	signedIn := public.Group("", func(ctx *gin.Context) { ctx.Set(middlewares.UserId, ctx.GetHeader("X-Test-User")) })
+	lockoutOff := repository.NewLoginGuardEntity(&db.Resource{RdDB: rdb}, false)
+	sessions := session.NewManager("test-secret", nil, users, session.WithLogin(nil, lockoutOff))
+	ApplyAuthAPI(public, signedIn, sessions, nil, nil, nil, nil, nil, rdb)
 	ApplyUserAPI(signedIn, nil, useradmin.New(users, nil, nil, nil), rdb)
 	ApplyPasskeyAPI(public, signedIn, nil, rdb)
 	return r
@@ -114,5 +120,24 @@ func TestPasskeyOptionsLimitOfOneUserDoesNotRefuseAnother(t *testing.T) {
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("bob shares alice's address but not her limit: expected 400, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+// verify-password, change-password and passkey options all compare the
+// current password, so they share one budget: spreading guesses across them
+// must not multiply it.
+func TestPasswordChecksShareOneBudgetPerUser(t *testing.T) {
+	users, alice, _ := twoUsers(t)
+	r := signedInRouter(t, users)
+	send(r, http.MethodPost, "/api/um/v1/auth/verify-password", alice, `{"password":"wrong","objective":"x"}`)
+	send(r, http.MethodPost, "/api/um/v1/auth/verify-password", alice, `{"password":"wrong","objective":"x"}`)
+	send(r, http.MethodPut, "/api/um/v1/user/change-password", alice, wrongChange)
+	send(r, http.MethodPut, "/api/um/v1/user/change-password", alice, wrongChange)
+	send(r, http.MethodPost, "/api/um/v1/auth/passkeys/options", alice, `{}`)
+
+	w := send(r, http.MethodPut, "/api/um/v1/user/change-password", alice, wrongChange)
+
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), errs.ErrRateLimited) {
+		t.Fatalf("sixth password check in a minute across routes: expected 429 %s, got %d %s", errs.ErrRateLimited, w.Code, w.Body.String())
 	}
 }

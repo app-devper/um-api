@@ -1,7 +1,6 @@
 package api
 
 import (
-	"time"
 	"um/app/domain/repository"
 	"um/app/domain/usecase"
 	"um/app/domain/useradmin"
@@ -22,9 +21,9 @@ func ApplyUserAPI(
 
 	route.GET("/info", usecase.GetUserInfo(userEntity))
 	route.PUT("/info", usecase.UpdateUserInfo(userEntity))
-	// Bounds old-password guesses per signed-in User, as on verify-password.
+	// Old-password guesses share the per-User password-check budget.
 	route.PUT("/change-password",
-		middlewares.RateLimiterPerUser(rdb, 5, 1*time.Minute),
+		middlewares.PasswordCheckLimiter(rdb),
 		usecase.ChangePassword(admin),
 	)
 
