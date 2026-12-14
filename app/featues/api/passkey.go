@@ -18,7 +18,7 @@ func ApplyPasskeyAPI(public *gin.RouterGroup, protected *gin.RouterGroup, passke
 	open.POST("/login", middlewares.RateLimiter(rdb, 10, 1*time.Minute), usecase.PasskeyLogin(passkeys))
 
 	route := protected.Group("auth/passkeys")
-	route.POST("/options", middlewares.RateLimiter(rdb, 5, 1*time.Minute), usecase.PasskeyRegistrationOptions(passkeys))
+	route.POST("/options", middlewares.RateLimiterPerUser(rdb, 5, 1*time.Minute), usecase.PasskeyRegistrationOptions(passkeys))
 	route.POST("", usecase.RegisterPasskey(passkeys))
 	route.GET("", usecase.ListPasskeys(passkeys))
 	route.DELETE("/:id", usecase.DeletePasskey(passkeys))

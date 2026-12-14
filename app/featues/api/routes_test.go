@@ -29,7 +29,7 @@ func TestEveryNonPublicRouteRequiresSession(t *testing.T) {
 	protected := public.Group("", usecase.RequireSession(sessions))
 
 	ApplyAuthAPI(public, protected, sessions, nil, nil, nil, nil, nil, nil)
-	ApplyUserAPI(protected, nil, useradmin.New(nil, nil, nil, nil))
+	ApplyUserAPI(protected, nil, useradmin.New(nil, nil, nil, nil), nil)
 	ApplySystemAPI(protected, nil, nil)
 
 	routes := r.Routes()

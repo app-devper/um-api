@@ -828,7 +828,7 @@ paths:
     post:
       tags: [Auth]
       summary: Start registering a passkey
-      description: Requires the current password. Pass `options.publicKey` to `navigator.credentials.create`.
+      description: Requires the current password. Pass `options.publicKey` to `navigator.credentials.create`. Limited to 5 requests a minute per signed-in user (429).
       security:
         - BearerAuth: []
       requestBody:
@@ -849,6 +849,8 @@ paths:
                 $ref: "#/components/schemas/PasskeyOptions"
         "400":
           description: Wrong password (`UM-400-002`)
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /auth/passkeys:
     post:
       tags: [Auth]
@@ -1069,6 +1071,7 @@ paths:
       description: |
         Change the current user's password by providing the old and new passwords.
         On success, every other active session for this user is revoked — the caller's current session is preserved so they stay signed in on the device that performed the change.
+        Limited to 5 requests a minute per signed-in user (429).
       security:
         - BearerAuth: []
       requestBody:
@@ -1101,6 +1104,8 @@ paths:
                     message: "bad request"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   # ── User (management) ────────────────────────────────
   /user:
