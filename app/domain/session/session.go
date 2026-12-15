@@ -15,8 +15,6 @@ import (
 	"um/app/domain/repository"
 
 	"github.com/golang-jwt/jwt/v5"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 var (
@@ -101,15 +99,6 @@ func (m *Manager) Issue(user *model.User, system string, meta Metadata) (string,
 	})
 }
 
-// sessionStoreError tells a Session that is gone from a store that could not
-// answer: callers sign the user out on the first and retry on the second.
-func sessionStoreError(err error) error {
-	if repository.SessionGone(err) {
-		return fmt.Errorf("%w: %v", ErrSessionInvalid, err)
-	}
-	return fmt.Errorf("%w: session: %v", ErrUnavailable, err)
-}
-
 // Verify checks the token signature, then the live Session and User. It
 // returns ErrUnavailable when a store cannot answer.
 func (m *Manager) Verify(token string) (*Principal, error) {
@@ -139,12 +128,9 @@ func (m *Manager) Verify(token string) (*Principal, error) {
 		return nil, fmt.Errorf("%w: token system %q does not match session", ErrSessionInvalid, claims.System)
 	}
 	userId := stored.UserId
-	user, err := m.users.GetUserById(userId)
-	if errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, primitive.ErrInvalidHex) || (err == nil && user == nil) {
-		return nil, ErrSessionInvalid
-	}
+	user, err := m.userById(userId, ErrSessionInvalid)
 	if err != nil {
-		return nil, fmt.Errorf("%w: user: %v", ErrUnavailable, err)
+		return nil, err
 	}
 	if user.Status != constant.ACTIVE {
 		return nil, ErrUserInactive

@@ -22,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 type authTestUserRepo struct {
@@ -37,13 +38,13 @@ func (r *authTestUserRepo) GetUserAll(clientId string) ([]model.User, error) {
 }
 func (r *authTestUserRepo) GetUserByUsername(username string) (*model.User, error) {
 	if r.user == nil || r.user.Username != utils.NormalizeUsername(username) {
-		return nil, errors.New("not found")
+		return nil, mongo.ErrNoDocuments
 	}
 	return r.user, nil
 }
 func (r *authTestUserRepo) GetUserById(id string) (*model.User, error) {
 	if r.user == nil || r.user.Id.Hex() != id {
-		return nil, errors.New("not found")
+		return nil, mongo.ErrNoDocuments
 	}
 	return r.user, nil
 }
@@ -200,7 +201,7 @@ func (r *authTestSystemRepo) GetSystem(clientId string, systemCode string) (*mod
 			return &s, nil
 		}
 	}
-	return nil, errors.New("not found")
+	return nil, mongo.ErrNoDocuments
 }
 func (r *authTestSystemRepo) CreateSystem(form request.System, systemName string) (*model.System, error) {
 	if r.createErr != nil {
@@ -272,7 +273,7 @@ func (r *authTestSSOTicketRepo) Consume(ticket string) (*repository.TicketPayloa
 		return nil, r.err
 	}
 	if r.payload == nil {
-		return nil, errors.New("not found")
+		return nil, repository.ErrTicketNotFound
 	}
 	return r.payload, nil
 }
@@ -1077,6 +1078,21 @@ func TestRequireSessionAnswers503WhenTheSessionStoreIsDown(t *testing.T) {
 	sessionRepo.getErr = errors.New("dial tcp: connection refused")
 
 	_, w := requireSessionRequest(t, sessions, "Bearer "+token)
+
+	if w.Code != http.StatusServiceUnavailable || !bytes.Contains(w.Body.Bytes(), []byte(errs.ErrUnavailable)) {
+		t.Fatalf("expected 503 %s, got %d body=%s", errs.ErrUnavailable, w.Code, w.Body.String())
+	}
+}
+
+func TestExchangeSSOTicketAnswers503WhenTheTicketStoreIsDown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/auth/exchange", strings.NewReader(`{"ticket":"t1"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	sessions := session.NewManager("test-secret", &authTestSessionRepo{}, &authTestUserRepo{})
+
+	ExchangeSSOTicket(sessions, &authTestSSOTicketRepo{err: errors.New("dial tcp: connection refused")})(c)
 
 	if w.Code != http.StatusServiceUnavailable || !bytes.Contains(w.Body.Bytes(), []byte(errs.ErrUnavailable)) {
 		t.Fatalf("expected 503 %s, got %d body=%s", errs.ErrUnavailable, w.Code, w.Body.String())

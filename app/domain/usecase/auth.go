@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"um/app/core/errs"
@@ -189,8 +190,12 @@ func ExchangeSSOTicket(sessions *session.Manager, ssoEntity repository.ISSOTicke
 			return
 		}
 		payload, err := ssoEntity.Consume(req.Ticket)
-		if err != nil {
+		if errors.Is(err, repository.ErrTicketNotFound) {
 			errs.Response(ctx, http.StatusUnauthorized, errs.New(errs.ErrTokenInvalid, "ticket invalid or expired"))
+			return
+		}
+		if err != nil {
+			respondSessionError(ctx, fmt.Errorf("%w: ticket: %v", session.ErrUnavailable, err))
 			return
 		}
 		token, err := sessions.Resume(payload.UserId, payload.System, sessionMetadata(ctx))

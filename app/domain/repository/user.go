@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"errors"
+	"fmt"
 	"time"
 	"um/app/core/constant"
 	"um/app/core/utils"
@@ -33,6 +35,36 @@ type IUser interface {
 	UpdateRoleById(id string, clientId string, form request.UpdateRole) (*model.User, error)
 	ChangePassword(id string, clientId string, form request.ChangePassword) (*model.User, error)
 	SetPassword(id string, clientId string, form request.SetPassword) (*model.User, error)
+}
+
+var errUserUnreadable = errors.New("user record unreadable")
+
+// UserGone reports whether err means no usable User is there: none is stored,
+// the id is malformed, or the record is unreadable. Any other error means the
+// store could not answer.
+func UserGone(err error) bool {
+	return errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, primitive.ErrInvalidHex) || errors.Is(err, errUserUnreadable)
+}
+
+// userObjectId parses an id. The driver returns ErrInvalidHex only for a wrong
+// length; a bad character is the same mistake.
+func userObjectId(id string) (primitive.ObjectID, error) {
+	objId, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return objId, fmt.Errorf("%w: %v", primitive.ErrInvalidHex, err)
+	}
+	return objId, nil
+}
+
+func readUser(found *mongo.SingleResult) (*model.User, error) {
+	if err := found.Err(); err != nil {
+		return nil, err
+	}
+	user := model.User{}
+	if err := found.Decode(&user); err != nil {
+		return nil, fmt.Errorf("%w: %v", errUserUnreadable, err)
+	}
+	return &user, nil
 }
 
 func NewUserEntity(resource *db.Resource) IUser {
@@ -111,12 +143,7 @@ func (entity *userEntity) GetUserByUsername(username string) (*model.User, error
 	logrus.Info("GetUserByUsername")
 	ctx, cancel := utils.InitContext()
 	defer cancel()
-	user := model.User{}
-	err := entity.userRepo.FindOne(ctx, bson.M{"username": utils.NormalizeUsername(username)}).Decode(&user)
-	if err != nil {
-		return nil, err
-	}
-	return &user, nil
+	return readUser(entity.userRepo.FindOne(ctx, bson.M{"username": utils.NormalizeUsername(username)}))
 }
 
 func (entity *userEntity) CreateUser(form request.User, role string) (*model.User, error) {
@@ -159,16 +186,11 @@ func (entity *userEntity) GetUserById(id string) (*model.User, error) {
 	logrus.Info("GetUserById")
 	ctx, cancel := utils.InitContext()
 	defer cancel()
-	user := model.User{}
-	objId, err := primitive.ObjectIDFromHex(id)
+	objId, err := userObjectId(id)
 	if err != nil {
 		return nil, err
 	}
-	err = entity.userRepo.FindOne(ctx, bson.M{"_id": objId}).Decode(&user)
-	if err != nil {
-		return nil, err
-	}
-	return &user, nil
+	return readUser(entity.userRepo.FindOne(ctx, bson.M{"_id": objId}))
 }
 
 func (entity *userEntity) GetUserByClientId(id string, clientId string) (*model.User, error) {
