@@ -15,6 +15,8 @@ import (
 	"um/app/domain/repository"
 
 	"github.com/golang-jwt/jwt/v5"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 var (
@@ -99,7 +101,17 @@ func (m *Manager) Issue(user *model.User, system string, meta Metadata) (string,
 	})
 }
 
-// Verify checks the token signature, then the live Session and User.
+// sessionStoreError tells a Session that is gone from a store that could not
+// answer: callers sign the user out on the first and retry on the second.
+func sessionStoreError(err error) error {
+	if repository.SessionGone(err) {
+		return fmt.Errorf("%w: %v", ErrSessionInvalid, err)
+	}
+	return fmt.Errorf("%w: session: %v", ErrUnavailable, err)
+}
+
+// Verify checks the token signature, then the live Session and User. It
+// returns ErrUnavailable when a store cannot answer.
 func (m *Manager) Verify(token string) (*Principal, error) {
 	if len(m.secretKey) == 0 {
 		return nil, ErrNoSecret
@@ -120,7 +132,7 @@ func (m *Manager) Verify(token string) (*Principal, error) {
 
 	stored, err := m.sessions.GetSessionById(claims.ID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrSessionInvalid, err)
+		return nil, sessionStoreError(err)
 	}
 	// Sessions created before System was recorded carry none; accept those.
 	if stored.System != "" && stored.System != claims.System {
@@ -128,8 +140,11 @@ func (m *Manager) Verify(token string) (*Principal, error) {
 	}
 	userId := stored.UserId
 	user, err := m.users.GetUserById(userId)
-	if err != nil || user == nil {
+	if errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, primitive.ErrInvalidHex) || (err == nil && user == nil) {
 		return nil, ErrSessionInvalid
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: user: %v", ErrUnavailable, err)
 	}
 	if user.Status != constant.ACTIVE {
 		return nil, ErrUserInactive
@@ -150,7 +165,7 @@ func (m *Manager) Verify(token string) (*Principal, error) {
 // fails the Session is removed.
 func (m *Manager) Renew(p *Principal) (string, error) {
 	if err := m.sessions.UpdateSessionExpireById(p.SessionId, m.ttl); err != nil {
-		return "", err
+		return "", sessionStoreError(err)
 	}
 	return m.sign(*p)
 }

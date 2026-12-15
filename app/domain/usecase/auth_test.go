@@ -20,6 +20,7 @@ import (
 	"um/middlewares"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -117,7 +118,7 @@ func (r *authTestSessionRepo) GetSessionById(sessionId string) (*repository.Sess
 	}
 	userID, ok := r.getByID[sessionId]
 	if !ok {
-		return nil, errors.New("not found")
+		return nil, redis.Nil
 	}
 	return &repository.SessionData{UserId: userID, System: r.system}, nil
 }
@@ -1064,5 +1065,20 @@ func TestVerifySessionReportsLivePrincipalThroughRoute(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized || !bytes.Contains(w.Body.Bytes(), []byte(errs.ErrSessionInvalid)) {
 		t.Fatalf("expected 401 %s after revocation, got %d body=%s", errs.ErrSessionInvalid, w.Code, w.Body.String())
+	}
+}
+
+func TestRequireSessionAnswers503WhenTheSessionStoreIsDown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	user := &model.User{Id: primitive.NewObjectID(), ClientId: "123", Role: constant.ADMIN, Status: constant.ACTIVE}
+	sessionRepo := &authTestSessionRepo{}
+	sessions := session.NewManager("test-secret", sessionRepo, &authTestUserRepo{user: user})
+	token := issueTestToken(t, sessions, user)
+	sessionRepo.getErr = errors.New("dial tcp: connection refused")
+
+	_, w := requireSessionRequest(t, sessions, "Bearer "+token)
+
+	if w.Code != http.StatusServiceUnavailable || !bytes.Contains(w.Body.Bytes(), []byte(errs.ErrUnavailable)) {
+		t.Fatalf("expected 503 %s, got %d body=%s", errs.ErrUnavailable, w.Code, w.Body.String())
 	}
 }

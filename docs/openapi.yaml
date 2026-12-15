@@ -11,7 +11,7 @@ info:
     - **USER** — Self-service only.
 
     ## Session & authorization semantics
-    Every route except `POST /auth/login` and `POST /auth/exchange` runs `RequireSession`: it checks the JWT signature and expiry, loads the Redis session (whose recorded system must match the token's `system` claim), loads the MongoDB user, and requires `ACTIVE` status. The request then carries the user's **current** `role` and `clientId` from MongoDB, so JWT claims are never trusted for privilege decisions. Role rules for `/user/*` are enforced per operation; `/system/*` is SUPER only.
+    Every route except `POST /auth/login` and `POST /auth/exchange` runs `RequireSession`: it checks the JWT signature and expiry, loads the Redis session (whose recorded system must match the token's `system` claim), loads the MongoDB user, and requires `ACTIVE` status. The request then carries the user's **current** `role` and `clientId` from MongoDB, so JWT claims are never trusted for privilege decisions. When Redis or MongoDB cannot answer, the request gets `503 UM-503-001`, never a `401`: the session may still be good, so keep the token and retry. Role rules for `/user/*` are enforced per operation; `/system/*` is SUPER only.
 
     Other services verify a token against this same check through `GET /auth/verify` (ADR-0001), or, like the pharmacy API, by reading the session key from Redis (ADR-0003), instead of trusting JWT claims until expiry.
 
@@ -469,6 +469,15 @@ components:
           example:
             code: "UM-429-001"
             message: "too many requests, please try again later"
+    IdentityStoreUnavailable:
+      description: Redis or MongoDB cannot answer, so the session could not be checked. Keep the token and retry.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AppError"
+          example:
+            code: "UM-503-001"
+            message: "identity store unavailable, try again later"
     InternalServerError:
       description: Internal server error
       content:
@@ -577,6 +586,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/IdentityStoreUnavailable"
 
   /auth/verify:
     get:
@@ -587,7 +598,7 @@ paths:
 
         The caller must bind the result to the same token's `jti`, `system`, and `clientId` and may cache it for at most 30 seconds. After the last successful check expires, the caller stops confirming writes and sensitive reads while UM is unreachable. Responses carry `Cache-Control: no-store` so intermediaries never cache them.
 
-        A `401` means the session is no longer usable: `UM-401-002` for a bad or expired token or an inactive user, `UM-401-003` for a revoked or expired session.
+        A `401` means the session is no longer usable: `UM-401-002` for a bad or expired token or an inactive user, `UM-401-003` for a revoked or expired session. A `503` means UM could not check; it says nothing about the session.
       security:
         - BearerAuth: []
       responses:
@@ -606,6 +617,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/IdentityStoreUnavailable"
 
   /auth/system:
     get:
