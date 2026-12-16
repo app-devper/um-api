@@ -107,6 +107,9 @@ func (entity *userEntity) GetUsers() (items []model.User, err error) {
 			items = append(items, user)
 		}
 	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
 	if items == nil {
 		items = []model.User{}
 	}
@@ -132,6 +135,9 @@ func (entity *userEntity) GetUserAll(clientId string) (items []model.User, err e
 		} else {
 			items = append(items, user)
 		}
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
 	}
 	if items == nil {
 		items = []model.User{}

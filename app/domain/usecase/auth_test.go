@@ -1098,3 +1098,17 @@ func TestExchangeSSOTicketAnswers503WhenTheTicketStoreIsDown(t *testing.T) {
 		t.Fatalf("expected 503 %s, got %d body=%s", errs.ErrUnavailable, w.Code, w.Body.String())
 	}
 }
+
+func TestCreateSSOTicketAnswers503WhenTheTicketStoreIsDown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/auth/sso-ticket", nil)
+	sessions := session.NewManager("test-secret", &authTestSessionRepo{}, &authTestUserRepo{})
+
+	CreateSSOTicket(sessions, &authTestSSOTicketRepo{createErr: errors.New("dial tcp: connection refused")})(c)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d body=%s", w.Code, w.Body.String())
+	}
+}

@@ -163,6 +163,9 @@ func (e *sessionEntity) ListUserSessions(userId string, currentSessionId string)
 				e.rdb.SRem(ctx, userSessionsPrefix+userId, id)
 				continue
 			}
+			if !SessionGone(err) {
+				return nil, err
+			}
 			logrus.Warn("loadSession error: ", err)
 			continue
 		}

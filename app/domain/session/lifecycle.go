@@ -51,7 +51,7 @@ type Credentials struct {
 // Start authenticates credentials and starts a Session: the User exists, the
 // password matches, the User is ACTIVE, the User's Client has the System,
 // and a SUPER uses only System SM. Every refusal but a lockout counts toward
-// the lockout; success resets it.
+// the lockout; success resets it. An outage is not a refusal and counts nothing.
 func (m *Manager) Start(c Credentials, meta Metadata) (string, error) {
 	if m.guard == nil || m.systems == nil {
 		return "", errors.New("session manager has no login (WithLogin)")

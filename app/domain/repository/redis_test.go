@@ -284,3 +284,18 @@ func TestExtendingASessionRevokedMeanwhileDoesNotReviveIt(t *testing.T) {
 		t.Fatal("the revoked session came back")
 	}
 }
+
+func TestListingSessionsFailsRatherThanLeavingSomeOut(t *testing.T) {
+	res, mr := newRedis(t)
+	store := NewSessionEntity(res)
+	for i := 0; i < 2; i++ {
+		if _, err := store.CreateSession("u1", time.Hour, SessionMetadata{System: "UM"}); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	res.RdDB.AddHook(&afterGet{run: func() { mr.SetError("LOADING redis is loading") }})
+
+	if items, err := store.ListUserSessions("u1", ""); err == nil {
+		t.Fatalf("got %d of 2 sessions and no error", len(items))
+	}
+}

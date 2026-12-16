@@ -470,7 +470,7 @@ components:
             code: "UM-429-001"
             message: "too many requests, please try again later"
     IdentityStoreUnavailable:
-      description: Redis or MongoDB cannot answer, so the session could not be checked. Keep the token and retry.
+      description: Redis or MongoDB cannot answer, so nothing is known about the caller. Keep any access token and try again later; a one-time SSO ticket or passkey ceremony sent with the request is spent, so ask for a new one.
       content:
         application/json:
           schema:

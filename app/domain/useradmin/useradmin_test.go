@@ -495,3 +495,20 @@ func TestDeleteRemovesTheUsersPasskeys(t *testing.T) {
 		t.Fatalf("deleted passkeys of %v", keys.deleted)
 	}
 }
+
+// brokenLookup cannot say whether a username is taken.
+type brokenLookup struct{ *memUsers }
+
+func (brokenLookup) GetUserByUsername(string) (*model.User, error) {
+	return nil, errors.New("server selection timeout")
+}
+
+func TestCreateStopsWhenTheUsernameCannotBeChecked(t *testing.T) {
+	f := newFixture()
+	admin := f.user(constant.ADMIN, "123")
+	f.admin.users = brokenLookup{f.users}
+
+	if _, err := f.admin.Create(actorOf(admin), request.User{Username: "new-user", ClientId: "123"}); err == nil {
+		t.Fatal("created a user without checking the username")
+	}
+}
