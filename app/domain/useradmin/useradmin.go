@@ -113,7 +113,11 @@ func (a *Admin) Create(actor Actor, form request.User) (*model.User, error) {
 		}
 	}
 
-	if found, _ := a.users.GetUserByUsername(form.Username); found != nil {
+	found, err := a.users.GetUserByUsername(form.Username)
+	if err != nil && !repository.UserGone(err) {
+		return nil, err
+	}
+	if found != nil {
 		return nil, errs.New(errs.ErrUsernameTaken, "username is taken")
 	}
 

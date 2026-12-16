@@ -99,7 +99,8 @@ func (m *Manager) Issue(user *model.User, system string, meta Metadata) (string,
 	})
 }
 
-// Verify checks the token signature, then the live Session and User.
+// Verify checks the token signature, then the live Session and User. It
+// returns ErrUnavailable when a store cannot answer.
 func (m *Manager) Verify(token string) (*Principal, error) {
 	if len(m.secretKey) == 0 {
 		return nil, ErrNoSecret
@@ -120,16 +121,16 @@ func (m *Manager) Verify(token string) (*Principal, error) {
 
 	stored, err := m.sessions.GetSessionById(claims.ID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrSessionInvalid, err)
+		return nil, sessionStoreError(err)
 	}
 	// Sessions created before System was recorded carry none; accept those.
 	if stored.System != "" && stored.System != claims.System {
 		return nil, fmt.Errorf("%w: token system %q does not match session", ErrSessionInvalid, claims.System)
 	}
 	userId := stored.UserId
-	user, err := m.users.GetUserById(userId)
-	if err != nil || user == nil {
-		return nil, ErrSessionInvalid
+	user, err := m.userById(userId, ErrSessionInvalid)
+	if err != nil {
+		return nil, err
 	}
 	if user.Status != constant.ACTIVE {
 		return nil, ErrUserInactive
@@ -150,7 +151,7 @@ func (m *Manager) Verify(token string) (*Principal, error) {
 // fails the Session is removed.
 func (m *Manager) Renew(p *Principal) (string, error) {
 	if err := m.sessions.UpdateSessionExpireById(p.SessionId, m.ttl); err != nil {
-		return "", err
+		return "", sessionStoreError(err)
 	}
 	return m.sign(*p)
 }

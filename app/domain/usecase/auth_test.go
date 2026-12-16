@@ -20,7 +20,9 @@ import (
 	"um/middlewares"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 type authTestUserRepo struct {
@@ -36,13 +38,13 @@ func (r *authTestUserRepo) GetUserAll(clientId string) ([]model.User, error) {
 }
 func (r *authTestUserRepo) GetUserByUsername(username string) (*model.User, error) {
 	if r.user == nil || r.user.Username != utils.NormalizeUsername(username) {
-		return nil, errors.New("not found")
+		return nil, mongo.ErrNoDocuments
 	}
 	return r.user, nil
 }
 func (r *authTestUserRepo) GetUserById(id string) (*model.User, error) {
 	if r.user == nil || r.user.Id.Hex() != id {
-		return nil, errors.New("not found")
+		return nil, mongo.ErrNoDocuments
 	}
 	return r.user, nil
 }
@@ -117,7 +119,7 @@ func (r *authTestSessionRepo) GetSessionById(sessionId string) (*repository.Sess
 	}
 	userID, ok := r.getByID[sessionId]
 	if !ok {
-		return nil, errors.New("not found")
+		return nil, redis.Nil
 	}
 	return &repository.SessionData{UserId: userID, System: r.system}, nil
 }
@@ -199,7 +201,7 @@ func (r *authTestSystemRepo) GetSystem(clientId string, systemCode string) (*mod
 			return &s, nil
 		}
 	}
-	return nil, errors.New("not found")
+	return nil, mongo.ErrNoDocuments
 }
 func (r *authTestSystemRepo) CreateSystem(form request.System, systemName string) (*model.System, error) {
 	if r.createErr != nil {
@@ -271,7 +273,7 @@ func (r *authTestSSOTicketRepo) Consume(ticket string) (*repository.TicketPayloa
 		return nil, r.err
 	}
 	if r.payload == nil {
-		return nil, errors.New("not found")
+		return nil, repository.ErrTicketNotFound
 	}
 	return r.payload, nil
 }
@@ -1064,5 +1066,49 @@ func TestVerifySessionReportsLivePrincipalThroughRoute(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized || !bytes.Contains(w.Body.Bytes(), []byte(errs.ErrSessionInvalid)) {
 		t.Fatalf("expected 401 %s after revocation, got %d body=%s", errs.ErrSessionInvalid, w.Code, w.Body.String())
+	}
+}
+
+func TestRequireSessionAnswers503WhenTheSessionStoreIsDown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	user := &model.User{Id: primitive.NewObjectID(), ClientId: "123", Role: constant.ADMIN, Status: constant.ACTIVE}
+	sessionRepo := &authTestSessionRepo{}
+	sessions := session.NewManager("test-secret", sessionRepo, &authTestUserRepo{user: user})
+	token := issueTestToken(t, sessions, user)
+	sessionRepo.getErr = errors.New("dial tcp: connection refused")
+
+	_, w := requireSessionRequest(t, sessions, "Bearer "+token)
+
+	if w.Code != http.StatusServiceUnavailable || !bytes.Contains(w.Body.Bytes(), []byte(errs.ErrUnavailable)) {
+		t.Fatalf("expected 503 %s, got %d body=%s", errs.ErrUnavailable, w.Code, w.Body.String())
+	}
+}
+
+func TestExchangeSSOTicketAnswers503WhenTheTicketStoreIsDown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/auth/exchange", strings.NewReader(`{"ticket":"t1"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	sessions := session.NewManager("test-secret", &authTestSessionRepo{}, &authTestUserRepo{})
+
+	ExchangeSSOTicket(sessions, &authTestSSOTicketRepo{err: errors.New("dial tcp: connection refused")})(c)
+
+	if w.Code != http.StatusServiceUnavailable || !bytes.Contains(w.Body.Bytes(), []byte(errs.ErrUnavailable)) {
+		t.Fatalf("expected 503 %s, got %d body=%s", errs.ErrUnavailable, w.Code, w.Body.String())
+	}
+}
+
+func TestCreateSSOTicketAnswers503WhenTheTicketStoreIsDown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/auth/sso-ticket", nil)
+	sessions := session.NewManager("test-secret", &authTestSessionRepo{}, &authTestUserRepo{})
+
+	CreateSSOTicket(sessions, &authTestSSOTicketRepo{createErr: errors.New("dial tcp: connection refused")})(c)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d body=%s", w.Code, w.Body.String())
 	}
 }

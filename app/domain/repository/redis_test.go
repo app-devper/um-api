@@ -246,3 +246,56 @@ func TestSessionStorageContract(t *testing.T) {
 		t.Fatalf("revoked session must read as rejected, got %v", err)
 	}
 }
+
+// afterGet runs once, right after the first GET a client sends.
+type afterGet struct{ run func() }
+
+func (h *afterGet) BeforeProcess(ctx context.Context, _ redis.Cmder) (context.Context, error) {
+	return ctx, nil
+}
+func (h *afterGet) AfterProcess(_ context.Context, cmd redis.Cmder) error {
+	if cmd.Name() == "get" && h.run != nil {
+		run := h.run
+		h.run = nil
+		run()
+	}
+	return nil
+}
+func (h *afterGet) BeforeProcessPipeline(ctx context.Context, _ []redis.Cmder) (context.Context, error) {
+	return ctx, nil
+}
+func (h *afterGet) AfterProcessPipeline(context.Context, []redis.Cmder) error { return nil }
+
+func TestExtendingASessionRevokedMeanwhileDoesNotReviveIt(t *testing.T) {
+	res, mr := newRedis(t)
+	store := NewSessionEntity(res)
+	id, err := store.CreateSession("u1", time.Hour, SessionMetadata{System: "UM"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	res.RdDB.AddHook(&afterGet{run: func() { mr.Del(sessionPrefix + id) }})
+
+	err = store.UpdateSessionExpireById(id, time.Hour)
+
+	if !SessionGone(err) {
+		t.Fatalf("got %v, want the session gone", err)
+	}
+	if mr.Exists(sessionPrefix + id) {
+		t.Fatal("the revoked session came back")
+	}
+}
+
+func TestListingSessionsFailsRatherThanLeavingSomeOut(t *testing.T) {
+	res, mr := newRedis(t)
+	store := NewSessionEntity(res)
+	for i := 0; i < 2; i++ {
+		if _, err := store.CreateSession("u1", time.Hour, SessionMetadata{System: "UM"}); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	res.RdDB.AddHook(&afterGet{run: func() { mr.SetError("LOADING redis is loading") }})
+
+	if items, err := store.ListUserSessions("u1", ""); err == nil {
+		t.Fatalf("got %d of 2 sessions and no error", len(items))
+	}
+}

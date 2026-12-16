@@ -135,6 +135,7 @@ All error responses follow the format:
 | UM-429-001   | 429         | Rate limited / locked    |
 | UM-500-001   | 500         | Internal server error    |
 | UM-500-002   | 500         | Token generation failed  |
+| UM-503-001   | 503         | Redis or MongoDB cannot answer; keep the token and retry |
 
 ## Prerequisites
 

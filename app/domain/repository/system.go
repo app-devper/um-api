@@ -61,6 +61,9 @@ func (entity systemEntity) GetSystems(form request.GetSystems) (items []model.Sy
 			items = append(items, item)
 		}
 	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
 	if items == nil {
 		items = []model.System{}
 	}
@@ -98,6 +101,9 @@ func (entity systemEntity) GetSystemsByClientId(clientId string) (items []model.
 			items = append(items, item)
 		}
 	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
 	if items == nil {
 		items = []model.System{}
 	}
@@ -122,6 +128,9 @@ func (entity systemEntity) GetSystemsByCode(systemCode string) (items []model.Sy
 		} else {
 			items = append(items, item)
 		}
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
 	}
 	if items == nil {
 		items = []model.System{}

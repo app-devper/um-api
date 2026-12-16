@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 	"um/db"
 
@@ -62,7 +63,7 @@ func (e *ssoTicketEntity) Consume(ticket string) (*TicketPayload, error) {
 	}
 	payload := TicketPayload{}
 	if err := json.Unmarshal([]byte(body), &payload); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: unreadable: %v", ErrTicketNotFound, err)
 	}
 	return &payload, nil
 }

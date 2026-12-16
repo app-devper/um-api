@@ -7,8 +7,6 @@ import (
 	"um/app/core/utils"
 	"um/app/domain/model"
 	"um/app/domain/repository"
-
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 // Why a Session could not be started.
@@ -22,8 +20,9 @@ var (
 	ErrWrongSystem = errors.New("invalid client or system")
 	// ErrLocked: too many failed attempts.
 	ErrLocked = errors.New("account locked due to too many failed login attempts, try again later")
-	// ErrUnavailable: the lockout or session store cannot be reached; no
-	// Session is started rather than skipping the lockout.
+	// ErrUnavailable: a store cannot be reached (lockout, sessions, users or
+	// Systems). Nothing is started or admitted, and it says nothing about the
+	// credentials or the Session.
 	ErrUnavailable = errors.New("identity store unavailable")
 )
 
@@ -52,7 +51,7 @@ type Credentials struct {
 // Start authenticates credentials and starts a Session: the User exists, the
 // password matches, the User is ACTIVE, the User's Client has the System,
 // and a SUPER uses only System SM. Every refusal but a lockout counts toward
-// the lockout; success resets it.
+// the lockout; success resets it. An outage is not a refusal and counts nothing.
 func (m *Manager) Start(c Credentials, meta Metadata) (string, error) {
 	if m.guard == nil || m.systems == nil {
 		return "", errors.New("session manager has no login (WithLogin)")
@@ -66,6 +65,9 @@ func (m *Manager) Start(c Credentials, meta Metadata) (string, error) {
 		return "", ErrLocked
 	}
 	user, err := m.authenticate(username, c)
+	if errors.Is(err, ErrUnavailable) {
+		return "", err // an outage is not a guess
+	}
 	if err != nil {
 		_ = m.guard.RecordFailure(username)
 		return "", err
@@ -83,12 +85,9 @@ func (m *Manager) ConfirmPassword(userId, password string) error {
 	if m.guard == nil {
 		return errors.New("session manager has no login (WithLogin)")
 	}
-	user, err := m.users.GetUserById(userId)
-	if errors.Is(err, mongo.ErrNoDocuments) || (err == nil && user == nil) {
-		return ErrWrongCredentials
-	}
+	user, err := m.userById(userId, ErrWrongCredentials)
 	if err != nil {
-		return fmt.Errorf("%w: user: %v", ErrUnavailable, err)
+		return err
 	}
 	username := utils.NormalizeUsername(user.Username)
 	locked, err := m.guard.IsLocked(username)
@@ -108,8 +107,8 @@ func (m *Manager) ConfirmPassword(userId, password string) error {
 
 func (m *Manager) authenticate(username string, c Credentials) (*model.User, error) {
 	user, err := m.users.GetUserByUsername(username)
-	if err != nil || user == nil {
-		return nil, ErrWrongCredentials
+	if user, err = foundUser(user, err, ErrWrongCredentials); err != nil {
+		return nil, err
 	}
 	if utils.ComparePasswordAndHashedPassword(c.Password, user.Password) != nil {
 		return nil, ErrWrongCredentials
@@ -126,11 +125,7 @@ func (m *Manager) eligible(user *model.User, system string) error {
 	if !systemAllowed(user.Role, system) {
 		return ErrWrongSystem
 	}
-	found, err := m.systems.GetSystem(user.ClientId, system)
-	if err != nil || found == nil {
-		return ErrWrongSystem
-	}
-	return nil
+	return m.hasSystem(user.ClientId, system)
 }
 
 // StartWithPasskey starts a Session for a User whose Passkey assertion has
@@ -141,9 +136,9 @@ func (m *Manager) StartWithPasskey(userId, system string, meta Metadata) (string
 	if m.systems == nil {
 		return "", errors.New("session manager has no login (WithLogin)")
 	}
-	user, err := m.users.GetUserById(userId)
-	if err != nil || user == nil {
-		return "", ErrWrongCredentials
+	user, err := m.userById(userId, ErrWrongCredentials)
+	if err != nil {
+		return "", err
 	}
 	if err := m.eligible(user, system); err != nil {
 		return "", err
@@ -157,14 +152,16 @@ func (m *Manager) Resume(userId, system string, meta Metadata) (string, error) {
 	if m.systems == nil {
 		return "", errors.New("session manager has no login (WithLogin)")
 	}
-	user, err := m.users.GetUserById(userId)
-	if err != nil || user == nil {
-		return "", ErrSessionInvalid
+	user, err := m.userById(userId, ErrSessionInvalid)
+	if err != nil {
+		return "", err
 	}
 	if user.Status != constant.ACTIVE {
 		return "", ErrUserInactive
 	}
-	if m.eligible(user, system) != nil {
+	if err := m.eligible(user, system); errors.Is(err, ErrUnavailable) {
+		return "", err
+	} else if err != nil {
 		return "", ErrSessionInvalid
 	}
 	return m.Issue(user, system, meta)
@@ -177,7 +174,10 @@ func systemAllowed(role, system string) bool {
 
 // End ends one Session (logout).
 func (m *Manager) End(sessionId string) error {
-	return m.sessions.RemoveSessionById(sessionId)
+	if err := m.sessions.RemoveSessionById(sessionId); err != nil {
+		return sessionStoreError(err)
+	}
+	return nil
 }
 
 // EndOther ends another Session of the same User.
@@ -186,13 +186,16 @@ func (m *Manager) EndOther(userId, currentSessionId, targetId string) error {
 		return ErrCurrent
 	}
 	target, err := m.sessions.GetSessionById(targetId)
-	if err != nil {
+	if repository.SessionGone(err) {
 		return ErrNotFound
+	}
+	if err != nil {
+		return sessionStoreError(err)
 	}
 	if target.UserId != userId {
 		return ErrNotOwner
 	}
-	return m.sessions.RemoveSessionById(targetId)
+	return m.End(targetId)
 }
 
 // EndAll ends every Session of a User except keep ("" ends all). It retries,
@@ -215,5 +218,9 @@ func (m *Manager) EndAll(userId, keep string) (int, error) {
 
 // List lists a User's live Sessions, marking the current one.
 func (m *Manager) List(userId, currentSessionId string) ([]repository.SessionInfo, error) {
-	return m.sessions.ListUserSessions(userId, currentSessionId)
+	items, err := m.sessions.ListUserSessions(userId, currentSessionId)
+	if err != nil {
+		return nil, sessionStoreError(err)
+	}
+	return items, nil
 }

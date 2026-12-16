@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"um/app/core/constant"
 	"um/app/domain/model"
@@ -22,9 +23,9 @@ func (m *Manager) Launchable(userId, current string) ([]model.System, error) {
 	if m.systems == nil {
 		return nil, errors.New("session manager has no login (WithLogin)")
 	}
-	user, err := m.users.GetUserById(userId)
-	if err != nil || user == nil {
-		return nil, ErrSessionInvalid
+	user, err := m.userById(userId, ErrSessionInvalid)
+	if err != nil {
+		return nil, err
 	}
 	if user.Status != constant.ACTIVE {
 		return nil, ErrUserInactive
@@ -35,7 +36,7 @@ func (m *Manager) Launchable(userId, current string) ([]model.System, error) {
 	}
 	entries, err := m.catalog.List()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: catalog: %v", ErrUnavailable, err)
 	}
 	byCode := make(map[string]model.SystemCatalogEntry, len(entries))
 	for _, e := range entries {
@@ -43,7 +44,7 @@ func (m *Manager) Launchable(userId, current string) ([]model.System, error) {
 	}
 	all, err := m.systems.GetSystemsByClientId(user.ClientId)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: systems: %v", ErrUnavailable, err)
 	}
 	for _, s := range all {
 		entry, listed := byCode[s.SystemCode]
@@ -63,9 +64,9 @@ func (m *Manager) Admit(userId, system string) error {
 	if m.systems == nil {
 		return errors.New("session manager has no login (WithLogin)")
 	}
-	user, err := m.users.GetUserById(userId)
-	if err != nil || user == nil {
-		return ErrSessionInvalid
+	user, err := m.userById(userId, ErrSessionInvalid)
+	if err != nil {
+		return err
 	}
 	return m.eligible(user, system)
 }

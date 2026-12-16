@@ -34,7 +34,7 @@ const (
 	ErrRateLimited = "UM-429-001"
 
 	// 503 Service Unavailable
-	ErrUnavailable      = "UM-503-001" // the lockout or session store cannot be reached
+	ErrUnavailable      = "UM-503-001" // Redis or MongoDB cannot answer; nothing is known about the caller
 	ErrSessionsNotEnded = "UM-503-002" // a change was saved but the user's Sessions could not be ended; retry
 
 	// 500 Internal Server Error

@@ -59,6 +59,15 @@ type ISession interface {
 	RevokeOtherSessions(userId string, currentSessionId string) (int, error)
 }
 
+var errSessionUnreadable = errors.New("session record unreadable")
+
+// SessionGone reports whether err means the Session can never be used again:
+// it was revoked, it expired, or its record is unreadable. Any other error
+// means the store could not answer.
+func SessionGone(err error) bool {
+	return errors.Is(err, redis.Nil) || errors.Is(err, errSessionUnreadable)
+}
+
 func NewSessionEntity(resource *db.Resource) ISession {
 	return &sessionEntity{rdb: resource.RdDB}
 }
@@ -109,8 +118,13 @@ func (e *sessionEntity) UpdateSessionExpireById(sessionId string, expiration tim
 	if err != nil {
 		return err
 	}
-	if err := e.rdb.Set(ctx, sessionPrefix+sessionId, body, expiration).Err(); err != nil {
+	// Only while it still exists: a Session revoked since the read must stay revoked.
+	kept, err := e.rdb.SetXX(ctx, sessionPrefix+sessionId, body, expiration).Result()
+	if err != nil {
 		return err
+	}
+	if !kept {
+		return redis.Nil
 	}
 	if err := e.rdb.Expire(ctx, userSessionsPrefix+data.UserId, expiration).Err(); err != nil {
 		return err
@@ -148,6 +162,9 @@ func (e *sessionEntity) ListUserSessions(userId string, currentSessionId string)
 			if errors.Is(err, redis.Nil) {
 				e.rdb.SRem(ctx, userSessionsPrefix+userId, id)
 				continue
+			}
+			if !SessionGone(err) {
+				return nil, err
 			}
 			logrus.Warn("loadSession error: ", err)
 			continue
@@ -198,7 +215,7 @@ func (e *sessionEntity) loadSession(sessionId string) (*SessionData, error) {
 	}
 	data := SessionData{}
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errSessionUnreadable, err)
 	}
 	return &data, nil
 }

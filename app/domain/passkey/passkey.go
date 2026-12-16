@@ -103,15 +103,28 @@ type loginState struct {
 	Session webauthn.SessionData `json:"session"`
 }
 
+// userById finds a User, or returns gone when no usable one is there. A store
+// that cannot answer is session.ErrUnavailable, never the User's mistake.
+func (s *Service) userById(id string, gone error) (*model.User, error) {
+	user, err := s.users.GetUserById(id)
+	if repository.UserGone(err) || (err == nil && user == nil) {
+		return nil, gone
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: user: %v", session.ErrUnavailable, err)
+	}
+	return user, nil
+}
+
 // BeginRegistration starts adding a Passkey for a User who re-enters their
 // password, so a stolen access token alone cannot add one.
 func (s *Service) BeginRegistration(userId, password string) (Options, error) {
 	if !s.Enabled() {
 		return Options{}, ErrDisabled
 	}
-	user, err := s.users.GetUserById(userId)
-	if err != nil || user == nil {
-		return Options{}, ErrWrongPassword
+	user, err := s.userById(userId, ErrWrongPassword)
+	if err != nil {
+		return Options{}, err
 	}
 	if utils.ComparePasswordAndHashedPassword(password, user.Password) != nil {
 		return Options{}, ErrWrongPassword
@@ -146,9 +159,9 @@ func (s *Service) FinishRegistration(userId, ceremonyId, name string, response [
 	if state.UserId != userId {
 		return model.Passkey{}, ErrCeremony
 	}
-	user, err := s.users.GetUserById(userId)
-	if err != nil || user == nil {
-		return model.Passkey{}, ErrCeremony
+	user, err := s.userById(userId, ErrCeremony)
+	if err != nil {
+		return model.Passkey{}, err
 	}
 	acct, err := s.account(user)
 	if err != nil {
@@ -210,17 +223,22 @@ func (s *Service) FinishLogin(ceremonyId string, response []byte, username strin
 	}
 	var key *model.Passkey
 	var owner *model.User
+	var outage error // the library hides why the handler failed
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
 		found, err := s.keys.Get(b64.EncodeToString(rawID))
 		if err != nil {
+			if !errors.Is(err, repository.ErrPasskeyNotFound) {
+				outage = fmt.Errorf("%w: passkey: %v", session.ErrUnavailable, err)
+			}
 			return nil, err
 		}
 		if found.UserId != string(userHandle) {
 			return nil, errors.New("credential belongs to another user")
 		}
-		user, err := s.users.GetUserById(found.UserId)
-		if err != nil || user == nil {
-			return nil, errors.New("user not found")
+		user, err := s.userById(found.UserId, errors.New("user not found"))
+		if err != nil {
+			outage = err
+			return nil, err
 		}
 		credential, err := decode(found.Credential)
 		if err != nil {
@@ -231,6 +249,9 @@ func (s *Service) FinishLogin(ceremonyId string, response []byte, username strin
 		return &account{user: user, credentials: []webauthn.Credential{credential}}, nil
 	}
 	_, credential, err := s.wa.ValidatePasskeyLogin(handler, state.Session, parsed)
+	if errors.Is(outage, session.ErrUnavailable) {
+		return "", outage
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrNotAccepted, err)
 	}

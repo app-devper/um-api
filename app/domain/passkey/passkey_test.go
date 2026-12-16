@@ -26,9 +26,13 @@ const (
 type users struct {
 	repository.IUser
 	byId map[string]*model.User
+	down bool
 }
 
 func (u *users) GetUserById(id string) (*model.User, error) {
+	if u.down {
+		return nil, errors.New("server selection timeout")
+	}
 	if user, ok := u.byId[id]; ok {
 		return user, nil
 	}
@@ -51,6 +55,7 @@ func (s *systems) GetSystem(clientId, code string) (*model.System, error) {
 
 type keys struct {
 	byId map[string]model.Passkey
+	down bool
 }
 
 func (k *keys) Create(p model.Passkey) error {
@@ -62,6 +67,9 @@ func (k *keys) Create(p model.Passkey) error {
 }
 
 func (k *keys) Get(id string) (*model.Passkey, error) {
+	if k.down {
+		return nil, errors.New("server selection timeout")
+	}
 	p, ok := k.byId[id]
 	if !ok {
 		return nil, repository.ErrPasskeyNotFound
@@ -370,5 +378,33 @@ func TestWithoutAnRPIDPasskeysAreDisabled(t *testing.T) {
 	}
 	if service.Enabled() {
 		t.Fatal("reported enabled")
+	}
+}
+
+// An outage must not read as a rejected passkey or a wrong password.
+func TestAnOutageIsNotTheUsersMistake(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice", constant.ACTIVE)
+	a := newSoftAuthenticator(t, rpID, origin)
+	f.register(alice, a)
+	pending, err := f.service.BeginRegistration(alice.Id.Hex(), "right-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.keys.down = true
+	if _, err := f.login(a, "PORT"); !errors.Is(err, session.ErrUnavailable) {
+		t.Errorf("login without the passkey store: %v", err)
+	}
+	f.keys.down = false
+	f.users.down = true
+	if _, err := f.login(a, "PORT"); !errors.Is(err, session.ErrUnavailable) {
+		t.Errorf("login without the user store: %v", err)
+	}
+	if _, err := f.service.BeginRegistration(alice.Id.Hex(), "right-password"); !errors.Is(err, session.ErrUnavailable) {
+		t.Errorf("begin registration: %v", err)
+	}
+	if _, err := f.service.FinishRegistration(alice.Id.Hex(), pending.CeremonyId, "x", a.create(pending.PublicKey)); !errors.Is(err, session.ErrUnavailable) {
+		t.Errorf("finish registration: %v", err)
 	}
 }
